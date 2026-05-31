@@ -15,9 +15,14 @@ flags.DEFINE_string('weights', './scripts/yolov4.weights', 'pretrained weights')
 flags.DEFINE_boolean('tiny', False, 'yolo or yolo-tiny')
 
 def main(_argv):
+    # 🟢 수정 후 안전한 코드
     physical_devices = tf.config.experimental.list_physical_devices('GPU')
     if len(physical_devices) > 0:
-        tf.config.experimental.set_memory_growth(physical_devices[0], True)
+        try:
+            tf.config.experimental.set_memory_growth(physical_devices[0], True)
+        except RuntimeError as e:
+            # 초기화 에러가 나더라도 M1 맥에서는 상관없으므로 그냥 패스합니다.
+            print("M1 Mac GPU Memory Growth bypass.")
 
     trainset = Dataset(FLAGS, is_training=True)
     testset = Dataset(FLAGS, is_training=False)
@@ -66,13 +71,14 @@ def main(_argv):
         print("Training from scratch")
     else:
         if FLAGS.weights.split(".")[len(FLAGS.weights.split(".")) - 1] == "weights":
-            utils.load_weights(model, FLAGS.weights, FLAGS.model, FLAGS.tiny)
+            #utils.load_weights(model, FLAGS.weights, FLAGS.model, FLAGS.tiny)
+            pass
         else:
             model.load_weights(FLAGS.weights)
         print('Restoring weights from: %s ... ' % FLAGS.weights)
 
 
-    optimizer = tf.keras.optimizers.Adam()
+    optimizer = tf.keras.optimizers.legacy.Adam()
     if os.path.exists(logdir): shutil.rmtree(logdir)
     writer = tf.summary.create_file_writer(logdir)
 

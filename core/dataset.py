@@ -86,6 +86,9 @@ class Dataset(object):
             self.train_input_size = cfg.TRAIN.INPUT_SIZE
             self.train_output_sizes = self.train_input_size // self.strides
 
+            # 💡 YOLOv4-tiny(크기 2)인지 오리지널(크기 3)인지 동적 확인
+            num_scales = len(self.train_output_sizes)
+
             batch_image = np.zeros(
                 (
                     self.batch_size,
@@ -96,6 +99,7 @@ class Dataset(object):
                 dtype=np.float32,
             )
 
+            # 공통 스케일 (S, M) 할당
             batch_label_sbbox = np.zeros(
                 (
                     self.batch_size,
@@ -116,16 +120,6 @@ class Dataset(object):
                 ),
                 dtype=np.float32,
             )
-            batch_label_lbbox = np.zeros(
-                (
-                    self.batch_size,
-                    self.train_output_sizes[2],
-                    self.train_output_sizes[2],
-                    self.anchor_per_scale,
-                    5 + self.num_classes,
-                ),
-                dtype=np.float32,
-            )
 
             batch_sbboxes = np.zeros(
                 (self.batch_size, self.max_bbox_per_scale, 4), dtype=np.float32
@@ -133,9 +127,22 @@ class Dataset(object):
             batch_mbboxes = np.zeros(
                 (self.batch_size, self.max_bbox_per_scale, 4), dtype=np.float32
             )
-            batch_lbboxes = np.zeros(
-                (self.batch_size, self.max_bbox_per_scale, 4), dtype=np.float32
-            )
+
+            # 💡 오리지널 YOLOv4일 때만 3번째 스케일(L) 할당 (IndexError 방지)
+            if num_scales > 2:
+                batch_label_lbbox = np.zeros(
+                    (
+                        self.batch_size,
+                        self.train_output_sizes[2],
+                        self.train_output_sizes[2],
+                        self.anchor_per_scale,
+                        5 + self.num_classes,
+                    ),
+                    dtype=np.float32,
+                )
+                batch_lbboxes = np.zeros(
+                    (self.batch_size, self.max_bbox_per_scale, 4), dtype=np.float32
+                )
 
             num = 0
             if self.batch_count < self.num_batchs:
@@ -145,36 +152,55 @@ class Dataset(object):
                         index -= self.num_samples
                     annotation = self.annotations[index]
                     image, bboxes = self.parse_annotation(annotation)
-                    (
-                        label_sbbox,
-                        label_mbbox,
-                        label_lbbox,
-                        sbboxes,
-                        mbboxes,
-                        lbboxes,
-                    ) = self.preprocess_true_boxes(bboxes)
+                    
+                    # 💡 리턴 값을 튜플로 통째로 받아 언패킹 충돌 방지
+                    true_boxes_outputs = self.preprocess_true_boxes(bboxes)
 
                     batch_image[num, :, :, :] = image
-                    batch_label_sbbox[num, :, :, :, :] = label_sbbox
-                    batch_label_mbbox[num, :, :, :, :] = label_mbbox
-                    batch_label_lbbox[num, :, :, :, :] = label_lbbox
-                    batch_sbboxes[num, :, :] = sbboxes
-                    batch_mbboxes[num, :, :] = mbboxes
-                    batch_lbboxes[num, :, :] = lbboxes
+                    
+                    # 💡 가중치 출력 창구 개수에 따른 동적 데이터 매핑
+                    if len(true_boxes_outputs) == 6:
+                        label_sbbox, label_mbbox, label_lbbox, sbboxes, mbboxes, lbboxes = true_boxes_outputs
+                        
+                        batch_label_sbbox[num, :, :, :, :] = label_sbbox
+                        batch_label_mbbox[num, :, :, :, :] = label_mbbox
+                        batch_label_lbbox[num, :, :, :, :] = label_lbbox
+                        batch_sbboxes[num, :, :] = sbboxes
+                        batch_mbboxes[num, :, :] = mbboxes
+                        batch_lbboxes[num, :, :] = lbboxes
+                    else:
+                        label_sbbox, label_mbbox, sbboxes, mbboxes = true_boxes_outputs
+                        
+                        batch_label_sbbox[num, :, :, :, :] = label_sbbox
+                        batch_label_mbbox[num, :, :, :, :] = label_mbbox
+                        batch_sbboxes[num, :, :] = sbboxes
+                        batch_mbboxes[num, :, :] = mbboxes
+                        
                     num += 1
                 self.batch_count += 1
+                
                 batch_smaller_target = batch_label_sbbox, batch_sbboxes
                 batch_medium_target = batch_label_mbbox, batch_mbboxes
-                batch_larger_target = batch_label_lbbox, batch_lbboxes
 
-                return (
-                    batch_image,
-                    (
-                        batch_smaller_target,
-                        batch_medium_target,
-                        batch_larger_target,
-                    ),
-                )
+                # 💡 리턴할 때도 스케일 개수에 맞춰서 정확하게 패킹하여 리턴
+                if num_scales > 2:
+                    batch_larger_target = batch_label_lbbox, batch_lbboxes
+                    return (
+                        batch_image,
+                        (
+                            batch_smaller_target,
+                            batch_medium_target,
+                            batch_larger_target,
+                        ),
+                    )
+                else:
+                    return (
+                        batch_image,
+                        (
+                            batch_smaller_target,
+                            batch_medium_target,
+                        ),
+                    )
             else:
                 self.batch_count = 0
                 np.random.shuffle(self.annotations)
@@ -286,8 +312,10 @@ class Dataset(object):
         )
         return image, bboxes
 
-
     def preprocess_true_boxes(self, bboxes):
+        # 💡 현재 모델의 출력 창구 개수(tiny는 2, 오리지널은 3)를 동적으로 파악합니다.
+        num_scales = len(self.train_output_sizes)
+
         label = [
             np.zeros(
                 (
@@ -297,16 +325,17 @@ class Dataset(object):
                     5 + self.num_classes,
                 )
             )
-            for i in range(3)
+            for i in range(num_scales)
         ]
-        bboxes_xywh = [np.zeros((self.max_bbox_per_scale, 4)) for _ in range(3)]
-        bbox_count = np.zeros((3,))
+        bboxes_xywh = [np.zeros((self.max_bbox_per_scale, 4)) for _ in range(num_scales)]
+        bbox_count = np.zeros((num_scales,))
 
         for bbox in bboxes:
             bbox_coor = bbox[:4]
             bbox_class_ind = bbox[4]
 
-            onehot = np.zeros(self.num_classes, dtype=np.float)
+            # 💡 NumPy 1.24 호환성을 위해 np.float 대신 np.float32 적용
+            onehot = np.zeros(self.num_classes, dtype=np.float32)
             onehot[bbox_class_ind] = 1.0
             uniform_distribution = np.full(
                 self.num_classes, 1.0 / self.num_classes
@@ -327,7 +356,7 @@ class Dataset(object):
 
             iou = []
             exist_positive = False
-            for i in range(3):
+            for i in range(num_scales):
                 anchors_xywh = np.zeros((self.anchor_per_scale, 4))
                 anchors_xywh[:, 0:2] = (
                     np.floor(bbox_xywh_scaled[i, 0:2]).astype(np.int32) + 0.5
@@ -374,9 +403,12 @@ class Dataset(object):
                 )
                 bboxes_xywh[best_detect][bbox_ind, :4] = bbox_xywh
                 bbox_count[best_detect] += 1
-        label_sbbox, label_mbbox, label_lbbox = label
-        sbboxes, mbboxes, lbboxes = bboxes_xywh
-        return label_sbbox, label_mbbox, label_lbbox, sbboxes, mbboxes, lbboxes
+
+        # 💡 개수에 맞춰 안전하게 동적 패킹하여 반환
+        if num_scales > 2:
+            return label[0], label[1], label[2], bboxes_xywh[0], bboxes_xywh[1], bboxes_xywh[2]
+        else:
+            return label[0], label[1], bboxes_xywh[0], bboxes_xywh[1]
 
     def __len__(self):
         return self.num_batchs

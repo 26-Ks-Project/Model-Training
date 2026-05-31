@@ -33,6 +33,21 @@ def save_tflite():
   if FLAGS.quantize_mode == 'float16':
     converter.optimizations = [tf.lite.Optimize.DEFAULT]
     converter.target_spec.supported_types = [tf.compat.v1.lite.constants.FLOAT16]
+    converter.allow_custom_ops = True
+  elif FLAGS.quantize_mode == 'int8':
+    converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    converter.allow_custom_ops = True
+    converter.representative_dataset = representative_data_gen
+
+  # 🟢 [여기에 추가] 기본 부품에 없는 연산은 원본 TF 부품을 쓰도록 허용하는 치트키
+  converter.target_spec.supported_ops = [
+      tf.lite.OpsSet.TFLITE_BUILTINS, # 기본 TFLite 부품 사용
+      tf.lite.OpsSet.SELECT_TF_OPS    # 없는 건 원본 텐서플로우 부품 가져다 쓰기
+  ]
+
+  if FLAGS.quantize_mode == 'float16':
+    converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    converter.target_spec.supported_types = [tf.compat.v1.lite.constants.FLOAT16]
     converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS, tf.lite.OpsSet.SELECT_TF_OPS]
     converter.allow_custom_ops = True
   elif FLAGS.quantize_mode == 'int8':

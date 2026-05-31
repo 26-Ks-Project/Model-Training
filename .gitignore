@@ -1,0 +1,11 @@
+#용량이 큰 가중치, 모델, 이미지 파일
+checkpoints/
+data/dataset/
+*.weights
+*.tflite
+result.png
+*.jpg
+*.png
+
+#PR 파일
+*[Dd]escription*.md
