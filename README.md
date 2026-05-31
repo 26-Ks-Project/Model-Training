@@ -1,181 +1,46 @@
-# tensorflow-yolov4-tflite
-[![license](https://img.shields.io/github/license/mashape/apistatus.svg)](LICENSE)
+# Smart Farm Plant Disease Detection (Model Training Pipeline)
 
-YOLOv4, YOLOv4-tiny Implemented in Tensorflow 2.0. 
-Convert YOLO v4, YOLOv3, YOLO tiny .weights to .pb, .tflite and trt format for tensorflow, tensorflow lite, tensorRT.
+> **YOLOv4-Tiny 기반 스마트팜 바질 질병 및 해충 감지 모델 학습 및 초경량 경량화(TFLite) 파이프라인 저장소입니다.**
 
-Download yolov4.weights file: https://drive.google.com/open?id=1cewMfusmPjYWbrnuJRuKhPMwRe_b9PaT
+라즈베리 파이(Raspberry Pi)와 같은 자원이 제한된 임베디드 장치에서도 끊김 없이 실시간 진단이 가능하도록 AI 두뇌를 경량화하고, 소프트웨어 레이어에서 진단 안정성을 극대화할 수 있도록 커스텀 패치를 적용했습니다.
 
+---
 
-### Prerequisites
-* Tensorflow 2.3.0rc0
+## 주요 변경 및 개선 사항 (Updates & Enhancements)
 
-### Performance
-<p align="center"><img src="data/performance.png" width="640"\></p>
+오픈소스 원본 코드의 노후화 및 임베디드 이식 시 발생하는 고질적인 문제들을 해결하기 위해 아래와 같은 핵심 코드를 직접 수정/추가했습니다.
 
-### Demo
+### 1. OpenCV 최신 버전 호환성 패치 (`core/utils.py`)
+- **문제 원인:** 최신 OpenCV 라이브러리에서 사각형 박스 및 텍스트를 그릴 때 소수점 좌표(`Float`)를 받지 않고 에러를 뿜는 엄격한 타입 체크 버그 발생.
+- **해결 조치:** 바운딩 박스(`c1`, `c2`), 텍스트 배경 박스(`c3`), 글자 출력 좌표(`cv2.putText`) 내부의 모든 좌표 데이터를 정수형(`int`)으로 강제 형변환하여 예외 없이 시각화가 완벽히 동작하도록 수정 완료.
 
+### 2. TFLite 변환 연산자 결손 방어 (`convert_tflite.py`)
+- **문제 원인:** 모바일/임베디드용 특수 부품 라이브러리(TFLite 기본 내장 가중치)에 존재하지 않는 텐서플로우 원본 특수 연산자가 YOLO 모델에 섞여 있어 압축 시 빌드가 터지는 현상 발생.
+- **해결 조치:** 변환기 스펙에 `tf.lite.OpsSet.SELECT_TF_OPS` 치트키를 주입하여, 없는 부품은 원본 텐서플로우 엔진에서 자동으로 빌려와 결합하도록 예외 처리 완료.
+
+### 3. 다수결 투표(Majority Voting) 진단 알고리즘 도입 (`core/utils.py`)
+- **문제 원인:** AI 특성상 특정 잎사귀 하나에 과적합(Overfitting)이나 오검출이 일어나 완전 깨끗한 잎임에도 질병(`diseased`) 확률을 95%로 과하게 확신하는 '근자감 현상' 발생.
+- **해결 조치:** 단 하나의 억지 박스에 휘둘리지 않고, 사진 속에서 감지된 **모든 잎사귀들의 개별 상태를 취합하여 다수결 투표**를 진행합니다. 가장 많은 표를 얻은 종합 결과 클래스(`healthy`, `diseased`, `pest` 등)를 최종 결론으로 도출하며, 화면에는 승리한 클래스의 박스 중 가장 신뢰도가 높은 단 한 개의 대표 박스만 깔끔하게 노출하도록 로직을 완전 혁신했습니다.
+
+---
+
+## 실행 방법 (Usage)
+
+모든 명령은 가상환경(`sf_env`)이 활성화된 터미널에서 프로젝트 최상위 폴더를 기준으로 순서대로 실행합니다.
+
+### 1. 데이터셋 다운로드 및 압축 해제
+Roboflow에서 라벨링이 완료된 바질 및 병해충 이미지 데이터를 다운로드하고 압축을 푼 뒤 임시 압축파일을 정리합니다.
 ```bash
-# Convert darknet weights to tensorflow
-## yolov4
-python save_model.py --weights ./data/yolov4.weights --output ./checkpoints/yolov4-416 --input_size 416 --model yolov4 
+curl -L "[https://app.roboflow.com/ds/OlUGigQQIX?key=nBMxwmxZyS](https://app.roboflow.com/ds/OlUGigQQIX?key=nBMxwmxZyS)" > roboflow.zip; unzip roboflow.zip; rm roboflow.zip
 
-## yolov4-tiny
-python save_model.py --weights ./data/yolov4-tiny.weights --output ./checkpoints/yolov4-tiny-416 --input_size 416 --model yolov4 --tiny
+### 2. 모델 학습
+python train.py --weights ./data/yolov4-tiny.weights --model yolov4 --tiny
 
-# Run demo tensorflow
-python detect.py --weights ./checkpoints/yolov4-416 --size 416 --model yolov4 --image ./data/kite.jpg
+### 3. TensorFlow 포맷 변환
+python save_model.py --weights ./checkpoints/yolov4 --output ./checkpoints/yolov4-tiny-416 --input_size 416 --model yolov4 --tiny --framework tflite
 
-python detect.py --weights ./checkpoints/yolov4-tiny-416 --size 416 --model yolov4 --image ./data/kite.jpg --tiny
+### 4. TFLite 포맷 변환
+python convert_tflite.py --weights ./checkpoints/yolov4-tiny-416 --output ./checkpoints/plant_disease_tiny.tflite
 
-```
-If you want to run yolov3 or yolov3-tiny change ``--model yolov3`` in command
-
-#### Output
-
-##### Yolov4 original weight
-<p align="center"><img src="result.png" width="640"\></p>
-
-##### Yolov4 tflite int8
-<p align="center"><img src="result-int8.png" width="640"\></p>
-
-### Convert to tflite
-
-```bash
-# Save tf model for tflite converting
-python save_model.py --weights ./data/yolov4.weights --output ./checkpoints/yolov4-416 --input_size 416 --model yolov4 --framework tflite
-
-# yolov4
-python convert_tflite.py --weights ./checkpoints/yolov4-416 --output ./checkpoints/yolov4-416.tflite
-
-# yolov4 quantize float16
-python convert_tflite.py --weights ./checkpoints/yolov4-416 --output ./checkpoints/yolov4-416-fp16.tflite --quantize_mode float16
-
-# yolov4 quantize int8
-python convert_tflite.py --weights ./checkpoints/yolov4-416 --output ./checkpoints/yolov4-416-int8.tflite --quantize_mode int8 --dataset ./coco_dataset/coco/val207.txt
-
-# Run demo tflite model
-python detect.py --weights ./checkpoints/yolov4-416.tflite --size 416 --model yolov4 --image ./data/kite.jpg --framework tflite
-```
-Yolov4 and Yolov4-tiny int8 quantization have some issues. I will try to fix that. You can try Yolov3 and Yolov3-tiny int8 quantization 
-### Convert to TensorRT
-```bash# yolov3
-python save_model.py --weights ./data/yolov3.weights --output ./checkpoints/yolov3.tf --input_size 416 --model yolov3
-python convert_trt.py --weights ./checkpoints/yolov3.tf --quantize_mode float16 --output ./checkpoints/yolov3-trt-fp16-416
-
-# yolov3-tiny
-python save_model.py --weights ./data/yolov3-tiny.weights --output ./checkpoints/yolov3-tiny.tf --input_size 416 --tiny
-python convert_trt.py --weights ./checkpoints/yolov3-tiny.tf --quantize_mode float16 --output ./checkpoints/yolov3-tiny-trt-fp16-416
-
-# yolov4
-python save_model.py --weights ./data/yolov4.weights --output ./checkpoints/yolov4.tf --input_size 416 --model yolov4
-python convert_trt.py --weights ./checkpoints/yolov4.tf --quantize_mode float16 --output ./checkpoints/yolov4-trt-fp16-416
-```
-
-### Evaluate on COCO 2017 Dataset
-```bash
-# run script in /script/get_coco_dataset_2017.sh to download COCO 2017 Dataset
-# preprocess coco dataset
-cd data
-mkdir dataset
-cd ..
-cd scripts
-python coco_convert.py --input ./coco/annotations/instances_val2017.json --output val2017.pkl
-python coco_annotation.py --coco_path ./coco 
-cd ..
-
-# evaluate yolov4 model
-python evaluate.py --weights ./data/yolov4.weights
-cd mAP/extra
-python remove_space.py
-cd ..
-python main.py --output results_yolov4_tf
-```
-#### mAP50 on COCO 2017 Dataset
-
-| Detection   | 512x512 | 416x416 | 320x320 |
-|-------------|---------|---------|---------|
-| YoloV3      | 55.43   | 52.32   |         |
-| YoloV4      | 61.96   | 57.33   |         |
-
-### Benchmark
-```bash
-python benchmarks.py --size 416 --model yolov4 --weights ./data/yolov4.weights
-```
-#### TensorRT performance
- 
-| YoloV4 416 images/s |   FP32   |   FP16   |   INT8   |
-|---------------------|----------|----------|----------|
-| Batch size 1        | 55       | 116      |          |
-| Batch size 8        | 70       | 152      |          |
-
-#### Tesla P100
-
-| Detection   | 512x512 | 416x416 | 320x320 |
-|-------------|---------|---------|---------|
-| YoloV3 FPS  | 40.6    | 49.4    | 61.3    |
-| YoloV4 FPS  | 33.4    | 41.7    | 50.0    |
-
-#### Tesla K80
-
-| Detection   | 512x512 | 416x416 | 320x320 |
-|-------------|---------|---------|---------|
-| YoloV3 FPS  | 10.8    | 12.9    | 17.6    |
-| YoloV4 FPS  | 9.6     | 11.7    | 16.0    |
-
-#### Tesla T4
-
-| Detection   | 512x512 | 416x416 | 320x320 |
-|-------------|---------|---------|---------|
-| YoloV3 FPS  | 27.6    | 32.3    | 45.1    |
-| YoloV4 FPS  | 24.0    | 30.3    | 40.1    |
-
-#### Tesla P4
-
-| Detection   | 512x512 | 416x416 | 320x320 |
-|-------------|---------|---------|---------|
-| YoloV3 FPS  | 20.2    | 24.2    | 31.2    |
-| YoloV4 FPS  | 16.2    | 20.2    | 26.5    |
-
-#### Macbook Pro 15 (2.3GHz i7)
-
-| Detection   | 512x512 | 416x416 | 320x320 |
-|-------------|---------|---------|---------|
-| YoloV3 FPS  |         |         |         |
-| YoloV4 FPS  |         |         |         |
-
-### Traning your own model
-```bash
-# Prepare your dataset
-# If you want to train from scratch:
-In config.py set FISRT_STAGE_EPOCHS=0 
-# Run script:
-python train.py
-
-# Transfer learning: 
-python train.py --weights ./data/yolov4.weights
-```
-The training performance is not fully reproduced yet, so I recommended to use Alex's [Darknet](https://github.com/AlexeyAB/darknet) to train your own data, then convert the .weights to tensorflow or tflite.
-
-
-
-### TODO
-* [x] Convert YOLOv4 to TensorRT
-* [x] YOLOv4 tflite on android
-* [ ] YOLOv4 tflite on ios
-* [x] Training code
-* [x] Update scale xy
-* [ ] ciou
-* [ ] Mosaic data augmentation
-* [x] Mish activation
-* [x] yolov4 tflite version
-* [x] yolov4 in8 tflite version for mobile
-
-### References
-
-  * YOLOv4: Optimal Speed and Accuracy of Object Detection [YOLOv4](https://arxiv.org/abs/2004.10934).
-  * [darknet](https://github.com/AlexeyAB/darknet)
-  
-   My project is inspired by these previous fantastic YOLOv3 implementations:
-  * [Yolov3 tensorflow](https://github.com/YunYang1994/tensorflow-yolov3)
-  * [Yolov3 tf2](https://github.com/zzh8829/yolov3-tf2)
+### 5. 모델 테스트(./test_image.jpg에 이미지를 넣고 아래 명령 실행)
+python detect.py --weights ./checkpoints/plant_disease_tiny.tflite --size 416 --model yolov4 --image ./test_image.jpg --framework tflite --tiny
