@@ -32,15 +32,24 @@
 Roboflow에서 라벨링이 완료된 바질 및 병해충 이미지 데이터를 다운로드하고 압축을 푼 뒤 임시 압축파일을 정리합니다.
 ```bash
 curl -L "[https://app.roboflow.com/ds/OlUGigQQIX?key=nBMxwmxZyS](https://app.roboflow.com/ds/OlUGigQQIX?key=nBMxwmxZyS)" > roboflow.zip; unzip roboflow.zip; rm roboflow.zip
+```
 
 ### 2. 모델 학습
+```bash
 python train.py --weights ./data/yolov4-tiny.weights --model yolov4 --tiny
+```
 
 ### 3. TensorFlow 포맷 변환
+```bash
 python save_model.py --weights ./checkpoints/yolov4 --output ./checkpoints/yolov4-tiny-416 --input_size 416 --model yolov4 --tiny --framework tflite
+```
 
 ### 4. TFLite 포맷 변환
+```bash
 python convert_tflite.py --weights ./checkpoints/yolov4-tiny-416 --output ./checkpoints/plant_disease_tiny.tflite
+```
 
 ### 5. 모델 테스트(./test_image.jpg에 이미지를 넣고 아래 명령 실행)
+```bash
 python detect.py --weights ./checkpoints/plant_disease_tiny.tflite --size 416 --model yolov4 --image ./test_image.jpg --framework tflite --tiny
+```
